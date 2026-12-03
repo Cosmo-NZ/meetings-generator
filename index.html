@@ -21,7 +21,7 @@
   .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 18px; }
   label { display: block; font-size: 11px; letter-spacing: .14em; text-transform: uppercase; color: var(--muted); margin: 14px 0 5px; }
   label:first-child { margin-top: 0; }
-  input[type=text], input[type=number] { width: 100%; padding: 9px 10px; border: 1px solid var(--line); border-radius: 8px; font: inherit; background: #fff; }
+  input[type=text], input[type=number], select { width: 100%; padding: 9px 10px; border: 1px solid var(--line); border-radius: 8px; font: inherit; background: #fff; }
   .row { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 10px; }
   .row label { margin-top: 14px; }
   .hint { font-size: 12px; color: var(--muted); margin-top: 6px; }
@@ -63,6 +63,15 @@
       <div><label for="pages">Pages each</label><input id="pages" type="number" min="1" max="6" value="3"></div>
     </div>
     <div class="hint" id="summary"></div>
+
+    <label for="spacing">Notes line spacing</label>
+    <select id="spacing">
+      <option value="17">Original (5.8 mm)</option>
+      <option value="19" selected>Comfortable (6.5 mm)</option>
+      <option value="21">Roomy (7.2 mm)</option>
+      <option value="24">Wide (8.2 mm)</option>
+    </select>
+    <div class="hint" id="spacingHint"></div>
 
     <label for="accent">Accent colour</label>
     <div class="accent-row"><input id="accent" type="color" value="#c3a851"><span class="hint" style="margin:0">Active tabs and art highlights</span></div>
@@ -352,7 +361,7 @@ function buildPdf(o) {
         lab('ATTENDEES:', L, 157.6); rule(164.1); rule(181.1); rule(198.1);
         lab('NOTES:', L, 225); notesTop = 240.6;
       } else notesTop = 70.6;
-      for (let y = notesTop; y <= 597.5; y += 17) rule(y);
+      for (let y = notesTop; y <= 597.5; y += o.spacing) rule(y);
       indexButton(gi, false);
     }
   }
@@ -377,7 +386,15 @@ function readOpts() {
     customer: $('customer').value, subtitle: $('subtitle').value,
     perGroup: clamp($('perGroup').value, 5, 40, 20), groups: clamp($('groups').value, 1, 6, 5), pages: clamp($('pages').value, 1, 6, 3),
     accent: $('accent').value, art: selectedArt,
+    spacing: parseFloat($('spacing').value) || 19,
   };
+}
+
+// Lines that fit: page 1 notes start at 240.6pt, later pages at 70.6pt, both end at 597.5pt
+const linesFrom = (top, sp) => Math.floor((597.5 - top) / sp) + 1;
+function updateSpacingHint() {
+  const sp = parseFloat($('spacing').value) || 19;
+  $('spacingHint').textContent = `Sizes as shown full-screen on a Boox Go 10.3. ${linesFrom(240.6, sp)} lines on a meeting's first page, ${linesFrom(70.6, sp)} on each extra page.`;
 }
 
 function renderThumbs() {
@@ -417,6 +434,9 @@ function run(action) {
 }
 
 ['customer', 'subtitle', 'perGroup', 'groups', 'pages', 'accent'].forEach(id => $(id).addEventListener('input', renderThumbs));
+try { const s = localStorage.getItem('mg.spacing'); if (s && [...$('spacing').options].some(op => op.value === s)) $('spacing').value = s; } catch (e) {}
+$('spacing').addEventListener('change', () => { try { localStorage.setItem('mg.spacing', $('spacing').value); } catch (e) {} updateSpacingHint(); });
+updateSpacingHint();
 $('download').onclick = () => run('download');
 $('preview').onclick = () => run('preview');
 window.buildPdf = buildPdf; window.readOpts = readOpts;
