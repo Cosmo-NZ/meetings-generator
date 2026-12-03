@@ -1,0 +1,426 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Meetings Generator</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<style>
+  :root {
+    --bg: #f4f3ef; --panel: #ffffff; --ink: #1c1c1c; --muted: #6b6b6b;
+    --line: #dddad2; --accent: #c3a851; --sel: #1c1c1c;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+    font: 15px/1.45 -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif; }
+  header { padding: 22px 28px 6px; }
+  h1 { font-size: 15px; letter-spacing: .22em; text-transform: uppercase; margin: 0; font-weight: 600; }
+  header p { margin: 4px 0 0; color: var(--muted); font-size: 13px; }
+  main { display: grid; grid-template-columns: 340px 1fr; gap: 24px; padding: 18px 28px 40px; }
+  @media (max-width: 860px) { main { grid-template-columns: 1fr; padding: 16px; } header { padding: 18px 16px 0; } }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 18px; }
+  label { display: block; font-size: 11px; letter-spacing: .14em; text-transform: uppercase; color: var(--muted); margin: 14px 0 5px; }
+  label:first-child { margin-top: 0; }
+  input[type=text], input[type=number] { width: 100%; padding: 9px 10px; border: 1px solid var(--line); border-radius: 8px; font: inherit; background: #fff; }
+  .row { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 10px; }
+  .row label { margin-top: 14px; }
+  .hint { font-size: 12px; color: var(--muted); margin-top: 6px; }
+  .accent-row { display: flex; align-items: center; gap: 10px; }
+  .accent-row input[type=color] { width: 42px; height: 32px; border: 1px solid var(--line); border-radius: 6px; padding: 2px; background: #fff; }
+  .btns { display: flex; gap: 10px; margin-top: 20px; flex-wrap: wrap; }
+  button { font: inherit; font-size: 14px; padding: 10px 16px; border-radius: 8px; border: 1px solid var(--ink); background: var(--ink); color: #fff; cursor: pointer; }
+  button.secondary { background: #fff; color: var(--ink); }
+  button:disabled { opacity: .5; cursor: wait; }
+  .status { font-size: 12px; color: var(--muted); margin-top: 10px; min-height: 1.2em; }
+  .art-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 14px; }
+  .art { border: 2px solid transparent; border-radius: 10px; padding: 6px; background: var(--panel); cursor: pointer; text-align: center; }
+  .art canvas { width: 100%; display: block; border-radius: 4px; box-shadow: 0 1px 3px rgba(0,0,0,.18); }
+  .art span { display: block; font-size: 11px; letter-spacing: .14em; text-transform: uppercase; margin-top: 6px; color: var(--muted); }
+  .art.selected { border-color: var(--sel); }
+  .art.selected span { color: var(--ink); font-weight: 600; }
+  h2 { font-size: 11px; letter-spacing: .18em; text-transform: uppercase; color: var(--muted); font-weight: 600; margin: 0 0 12px; }
+  .preview-wrap { margin-top: 24px; }
+  iframe { width: 100%; height: 720px; border: 1px solid var(--line); border-radius: 10px; background: #fff; display: none; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Meetings Generator</h1>
+  <p>Hyperlinked meeting notebook PDF for e-ink, one per customer.</p>
+</header>
+<main>
+  <section class="panel">
+    <label for="customer">Customer name</label>
+    <input id="customer" type="text" value="Customer Name" autocomplete="off">
+    <div class="hint">Cover title, and pre-filled in every meeting's Customer field.</div>
+
+    <label for="subtitle">Cover subtitle</label>
+    <input id="subtitle" type="text" value="Meetings 2027" autocomplete="off">
+
+    <div class="row">
+      <div><label for="perGroup">Per group</label><input id="perGroup" type="number" min="5" max="40" value="20"></div>
+      <div><label for="groups">Groups</label><input id="groups" type="number" min="1" max="6" value="5"></div>
+      <div><label for="pages">Pages each</label><input id="pages" type="number" min="1" max="6" value="3"></div>
+    </div>
+    <div class="hint" id="summary"></div>
+
+    <label for="accent">Accent colour</label>
+    <div class="accent-row"><input id="accent" type="color" value="#c3a851"><span class="hint" style="margin:0">Active tabs and art highlights</span></div>
+
+    <div class="btns">
+      <button id="download">Download PDF</button>
+      <button id="preview" class="secondary">Preview</button>
+    </div>
+    <div class="status" id="status"></div>
+  </section>
+
+  <section>
+    <h2>Cover art</h2>
+    <div class="art-grid" id="artGrid"></div>
+    <div class="preview-wrap"><iframe id="pdfFrame" title="PDF preview"></iframe></div>
+  </section>
+</main>
+
+<script>
+// ---------- Page geometry (points; matches the original 459 x 613 pt template) ----------
+const W = 459.43, H = 612.65;
+const L = 38.6, R = 450.6;
+const C = { ink: '#141414', label: '#222222', rule: '#8c8c8c', tab: '#c9c9c9', white: '#ffffff' };
+
+// ---------- Seeded RNG so previews match the PDF ----------
+function rng(seed) {
+  return function () {
+    seed |= 0; seed = seed + 0x6D2B79F5 | 0;
+    let t = Math.imul(seed ^ seed >>> 15, 1 | seed);
+    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+    return ((t ^ t >>> 14) >>> 0) / 4294967296;
+  };
+}
+
+// ---------- Drawing adapters: one API, two back-ends (jsPDF + canvas) ----------
+function pdfAdapter(doc) {
+  return {
+    fill: c => doc.setFillColor(c), stroke: c => doc.setDrawColor(c), lw: w => doc.setLineWidth(w),
+    rect: (x, y, w, h, m) => doc.rect(x, y, w, h, m),
+    rrect: (x, y, w, h, r, m) => doc.roundedRect(x, y, w, h, r, r, m),
+    circle: (x, y, r, m) => doc.circle(x, y, r, m),
+    line: (x1, y1, x2, y2) => doc.line(x1, y1, x2, y2),
+    poly: (pts, m) => {
+      const d = [];
+      for (let i = 1; i < pts.length; i++) d.push([pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]]);
+      doc.lines(d, pts[0][0], pts[0][1], [1, 1], m, m !== 'S');
+    },
+    measure: (s, size, bold, cs = 0) => {
+      doc.setFont('helvetica', bold ? 'bold' : 'normal'); doc.setFontSize(size);
+      return doc.getTextWidth(s) + cs * Math.max(0, s.length - 1);
+    },
+    text: (s, x, y, size, bold, color, cs = 0) => {
+      doc.setFont('helvetica', bold ? 'bold' : 'normal'); doc.setFontSize(size); doc.setTextColor(color);
+      doc.text(s, x, y, cs ? { charSpace: cs } : undefined);
+    },
+  };
+}
+
+function canvasAdapter(ctx) {
+  const mode = (m) => { if (m.includes('F')) ctx.fill(); if (m.includes('D') || m === 'S') ctx.stroke(); };
+  const font = (size, bold, cs) => { ctx.font = `${bold ? 700 : 400} ${size}px Helvetica, Arial, sans-serif`; ctx.letterSpacing = (cs || 0) + 'px'; };
+  return {
+    fill: c => ctx.fillStyle = c, stroke: c => ctx.strokeStyle = c, lw: w => ctx.lineWidth = w,
+    rect: (x, y, w, h, m) => { ctx.beginPath(); ctx.rect(x, y, w, h); mode(m); },
+    rrect: (x, y, w, h, r, m) => { ctx.beginPath(); ctx.roundRect(x, y, w, h, r); mode(m); },
+    circle: (x, y, r, m) => { ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); mode(m); },
+    line: (x1, y1, x2, y2) => { ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke(); },
+    poly: (pts, m) => { ctx.beginPath(); ctx.moveTo(pts[0][0], pts[0][1]); for (const p of pts.slice(1)) ctx.lineTo(p[0], p[1]); if (m !== 'S') ctx.closePath(); mode(m); },
+    measure: (s, size, bold, cs = 0) => { font(size, bold, 0); return ctx.measureText(s).width + cs * Math.max(0, s.length - 1); },
+    text: (s, x, y, size, bold, color, cs = 0) => { font(size, bold, cs); ctx.fillStyle = color; ctx.textBaseline = 'alphabetic'; ctx.fillText(s, x, y); },
+  };
+}
+
+// ---------- Six cover art styles ----------
+const ARTS = [
+  { id: 'halftone', name: 'Halftone', draw(g, a) {
+      g.fill('#2b2b2b'); g.rect(0, 0, W, H, 'F');
+      const step = 19;
+      for (let y = step / 2; y < H + step; y += step)
+        for (let x = step / 2; x < W + step; x += step) {
+          const t = (x / W * 0.35 + y / H * 0.65);
+          const r = 0.7 + 7.6 * t * t;
+          g.fill(t > 0.93 ? a : '#6f6f6f'); g.circle(x, y, Math.min(r, step * 0.48), 'F');
+        }
+  }},
+  { id: 'stripes', name: 'Stripes', draw(g, a) {
+      g.fill('#1f1f1f'); g.rect(0, 0, W, H, 'F');
+      const w = 13, gap = 30;
+      let i = 0;
+      for (let x = -H; x < W + H; x += gap, i++) {
+        g.fill(i % 7 === 3 ? a : '#3d3d3d');
+        g.poly([[x, H], [x + w, H], [x + w + H, 0], [x + H, 0]], 'F');
+      }
+  }},
+  { id: 'ripples', name: 'Ripples', draw(g, a) {
+      g.fill(C.white); g.rect(0, 0, W, H, 'F');
+      const cx = W * 0.82, cy = H * 0.86;
+      const rings = 30, step = 26;
+      for (let i = rings; i >= 1; i--) {
+        g.fill(i === 2 ? a : (i % 2 ? '#1c1c1c' : '#ececec'));
+        g.circle(cx, cy, i * step, 'F');
+      }
+  }},
+  { id: 'mosaic', name: 'Mosaic', draw(g, a) {
+      const rand = rng(7);
+      const greys = ['#111111', '#2e2e2e', '#4d4d4d', '#7a7a7a', '#a8a8a8', '#d4d4d4', '#efefef'];
+      const n = 9, s = W / n, rows = Math.ceil(H / s);
+      for (let r = 0; r < rows; r++) for (let c = 0; c < n; c++) {
+        const x = c * s, y = r * s, flip = rand() < 0.5;
+        const t1 = flip ? [[x, y], [x + s, y], [x, y + s]] : [[x, y], [x + s, y], [x + s, y + s]];
+        const t2 = flip ? [[x + s, y], [x + s, y + s], [x, y + s]] : [[x, y], [x + s, y + s], [x, y + s]];
+        for (const t of [t1, t2]) {
+          const pick = rand();
+          g.fill(pick > 0.965 ? a : greys[Math.floor(rand() * greys.length)]);
+          g.poly(t, 'F');
+        }
+      }
+  }},
+  { id: 'peaks', name: 'Peaks', draw(g, a) {
+      const rand = rng(21);
+      g.fill('#efefef'); g.rect(0, 0, W, H, 'F');
+      g.fill(a); g.circle(W * 0.7, H * 0.5, 46, 'F');
+      const layers = [[0.56, '#c4c4c4', 70], [0.66, '#8f8f8f', 60], [0.76, '#555555', 52], [0.87, '#1c1c1c', 40]];
+      for (const [base, col, amp] of layers) {
+        const pts = [[0, H]];
+        let x = 0;
+        while (x <= W + 40) { pts.push([x, H * base - rand() * amp]); x += 30 + rand() * 50; pts.push([x, H * base + rand() * amp * 0.35]); x += 25 + rand() * 40; }
+        pts.push([W + 60, H]);
+        g.fill(col); g.poly(pts, 'F');
+      }
+  }},
+  { id: 'waves', name: 'Waves', draw(g, a) {
+      g.fill(C.white); g.rect(0, 0, W, H, 'F');
+      const bands = 13, top = 210, span = H - top;
+      for (let i = 0; i < bands; i++) {
+        const base = top + i * span / bands, amp = 9 + i * 0.6, ph = i * 0.9;
+        const pts = [];
+        for (let x = -5; x <= W + 5; x += 6) pts.push([x, base + amp * Math.sin(x / 48 + ph)]);
+        pts.push([W + 5, H + 5], [-5, H + 5]);
+        const v = Math.round(232 - i * (210 / (bands - 1)));
+        g.fill(i === 5 ? a : '#' + v.toString(16).padStart(2, '0').repeat(3));
+        g.poly(pts, 'F');
+      }
+  }},
+];
+
+// Title box on the cover; returns its rect (for linking)
+function drawTitle(g, title, subtitle) {
+  const bx = 40, bw = W - 80, maxW = bw - 50;
+  title = (title || '').trim().toUpperCase() || 'MEETINGS';
+  subtitle = (subtitle || '').trim().toUpperCase();
+  let size = 34, lines = [title];
+  while (size > 18 && g.measure(title, size, true, 0.5) > maxW) size -= 1;
+  if (g.measure(title, size, true, 0.5) > maxW) {           // still too long: wrap into lines
+    lines = []; let cur = '';
+    for (const w of title.split(/\s+/)) {
+      const t = cur ? cur + ' ' + w : w;
+      if (g.measure(t, size, true, 0.5) > maxW && cur) { lines.push(cur); cur = w; } else cur = t;
+    }
+    lines.push(cur);
+  }
+  const lh = size * 1.15, subH = subtitle ? 22 : 0;
+  const bh = 44 + lines.length * lh - (lh - size) + subH;
+  const by = 88;
+  g.fill(C.white); g.rrect(bx, by, bw, bh, 13, 'F');
+  g.stroke(C.ink); g.lw(1.3); g.rrect(bx + 5, by + 5, bw - 10, bh - 10, 9, 'S');
+  let y = by + 22 + size * 0.86;
+  for (const ln of lines) {
+    const w = g.measure(ln, size, true, 0.5);
+    g.text(ln, W / 2 - w / 2, y, size, true, C.ink, 0.5);
+    y += lh;
+  }
+  if (subtitle) {
+    const w = g.measure(subtitle, 9.5, false, 3);
+    g.text(subtitle, W / 2 - w / 2, y - lh + size * 0.14 + 20, 9.5, false, '#444444', 3);
+  }
+  return { x: bx, y: by, w: bw, h: bh };
+}
+
+function drawCover(g, artId, opts) {
+  ARTS.find(a => a.id === artId).draw(g, opts.accent);
+  return drawTitle(g, opts.customer, opts.subtitle);
+}
+
+// ---------- PDF building ----------
+const pad2 = n => String(n).padStart(2, '0');
+
+function buildPdf(o) {
+  const { jsPDF } = window.jspdf;
+  const doc = new jsPDF({ unit: 'pt', format: [W, H], compress: true });
+  const g = pdfAdapter(doc);
+  const N = o.perGroup, G = o.groups, P = o.pages, total = N * G;
+  const indexPage = gi => 2 + gi;                       // 1-based page numbers
+  const meetingPage = (m, p = 0) => 2 + G + (m - 1) * P + p;
+  const totalPages = 1 + G + total * P;
+  for (let i = 1; i < totalPages; i++) doc.addPage([W, H]);
+
+  const groupLabel = gi => `${pad2(gi * N + 1)} - ${pad2((gi + 1) * N)}`;
+  const spaced = (s, x, y, size, bold, color, cs) => g.text(s, x, y, size, bold, color, cs);
+  const centered = (s, cx, cy, size, bold, color, cs = 0) => {
+    const w = g.measure(s, size, bold, cs); spaced(s, cx - w / 2, cy + size * 0.35, size, bold, color, cs);
+  };
+  const rule = (y, x1 = L, x2 = R) => { g.stroke(C.rule); g.lw(0.6); g.line(x1, y, x2, y); };
+
+  // Top group tabs on every inner page
+  function topTabs(activeGroup) {
+    const x0 = 93, x1 = 453, gap = 1.6, tw = (x1 - x0 - gap * (G - 1)) / G;
+    for (let gi = 0; gi < G; gi++) {
+      const x = x0 + gi * (tw + gap);
+      g.fill(gi === activeGroup ? o.accent : C.tab); g.rrect(x, 3.5, tw, 16.5, 3, 'F');
+      centered(groupLabel(gi), x + tw / 2, 11.8, 6.6, true, C.ink, 1.3);
+      doc.link(x, 3.5, tw, 18.5, { pageNumber: indexPage(gi) });
+    }
+  }
+  // Bottom-left "back to index" button
+  function indexButton(gi, active) {
+    const x = 6, y = 557, w = 25, h = 37;
+    g.fill(active ? o.accent : C.tab); g.rrect(x, y, w, h, 3, 'F');
+    g.stroke('#2a2a2a'); g.lw(0.8);
+    g.rrect(x + 6.5, y + 11, 11, 14, 1.2, 'S');
+    for (let i = 0; i < 3; i++) g.line(x + 9, y + 15 + i * 3, x + 15, y + 15 + i * 3);
+    g.fill(active ? o.accent : C.tab); g.circle(x + 17.5, y + 24, 3.4, 'FD');
+    g.line(x + 17.5, y + 23.3, x + 17.5, y + 26);
+    g.fill('#2a2a2a'); g.circle(x + 17.5, y + 22, 0.45, 'F');
+    if (!active) doc.link(x - 3, y - 2, w + 6, h + 4, { pageNumber: indexPage(gi) });
+  }
+
+  // --- Cover ---
+  doc.setPage(1);
+  const box = drawCover(g, o.art, o);
+  doc.link(box.x, box.y, box.w, box.h, { pageNumber: indexPage(0) });
+
+  // --- Index pages ---
+  for (let gi = 0; gi < G; gi++) {
+    doc.setPage(indexPage(gi));
+    topTabs(gi);
+    spaced('INDEX', L, 45, 9.5, false, C.ink, 2.6);
+    const ix0 = L, ix1 = R, igap = 4, iw = (ix1 - ix0 - igap * (G - 1)) / G;
+    for (let k = 0; k < G; k++) {
+      const x = ix0 + k * (iw + igap);
+      g.lw(0.6); g.stroke('#555555');
+      if (k === gi) { g.fill(o.accent); g.rrect(x, 54, iw, 12, 2, 'FD'); } else g.rrect(x, 54, iw, 12, 2, 'S');
+      centered(groupLabel(k), x + iw / 2, 60, 6.3, false, C.ink, 1.4);
+      if (k !== gi) doc.link(x, 52, iw, 17, { pageNumber: indexPage(k) });
+    }
+    spaced('CONTENTS', L, 83.5, 7.2, false, C.label, 1.8);
+    spaced('DATE', 398, 83.5, 7.2, false, C.label, 1.8);
+    const top = 87.6, bottom = 597.5, rh = (bottom - top) / N;
+    rule(top);
+    doc.setLineDashPattern([1.6, 1.6], 0); g.stroke(C.rule); g.lw(0.6); g.line(372.8, top, 372.8, bottom); doc.setLineDashPattern([], 0);
+    for (let i = 0; i < N; i++) {
+      const m = gi * N + i + 1, ry = top + i * rh;
+      rule(ry + rh);
+      const bh = 11.5, by = ry + (rh - bh) / 2;
+      g.stroke('#333333'); g.lw(0.6); g.rrect(L, by, 22.5, bh, 2, 'S');
+      centered(String(m), L + 11.25, by + bh / 2, 7, false, C.ink);
+      doc.link(L - 2, ry + 1, 27, rh - 2, { pageNumber: meetingPage(m) });
+    }
+    indexButton(gi, true);
+  }
+
+  // --- Meeting pages ---
+  const customer = (o.customer || '').trim();
+  for (let m = 1; m <= total; m++) {
+    const gi = Math.floor((m - 1) / N);
+    for (let p = 0; p < P; p++) {
+      doc.setPage(meetingPage(m, p));
+      topTabs(gi);
+      spaced(`MEETING ${m}`, L, 45, 9.5, false, C.ink, 2.6);
+      if (P > 1) {
+        const tw = 28, tg = 2, x0 = R - P * tw - (P - 1) * tg;
+        for (let k = 0; k < P; k++) {
+          const x = x0 + k * (tw + tg);
+          g.lw(0.6); g.stroke('#555555');
+          if (k === p) { g.fill(o.accent); g.rrect(x, 38, tw, 11, 1.8, 'FD'); } else g.rrect(x, 38, tw, 11, 1.8, 'S');
+          centered(String(k + 1), x + tw / 2, 43.5, 7, false, C.ink);
+          if (k !== p) doc.link(x, 35, tw, 17, { pageNumber: meetingPage(m, k) });
+        }
+      }
+      let notesTop;
+      if (p === 0) {
+        const lab = (s, x, y) => spaced(s, x, y, 7, false, C.label, 1.7);
+        lab('CUSTOMER:', L, 81); rule(87.6);
+        if (customer) spaced(customer, L + g.measure('CUSTOMER:', 7, false, 1.7) + 10, 81.3, 9.5, true, C.ink, 0.3);
+        lab('DATE:', L, 106.6); lab('TIME:', 158, 106.6); rule(113.1);
+        lab('SUBJECT:', L, 132); rule(138.6);
+        lab('ATTENDEES:', L, 157.6); rule(164.1); rule(181.1); rule(198.1);
+        lab('NOTES:', L, 225); notesTop = 240.6;
+      } else notesTop = 70.6;
+      for (let y = notesTop; y <= 597.5; y += 17) rule(y);
+      indexButton(gi, false);
+    }
+  }
+
+  // Bookmarks for readers that show an outline
+  if (doc.outline) {
+    doc.outline.add(null, 'Cover', { pageNumber: 1 });
+    for (let gi = 0; gi < G; gi++) doc.outline.add(null, `Index ${groupLabel(gi)}`, { pageNumber: indexPage(gi) });
+  }
+  doc.setProperties({ title: `${customer || 'Customer'} - ${o.subtitle || 'Meetings'}`, creator: 'Meetings Generator' });
+  return doc;
+}
+
+// ---------- UI ----------
+const $ = id => document.getElementById(id);
+let selectedArt = 'halftone';
+try { selectedArt = localStorage.getItem('mg.art') || selectedArt; } catch (e) {}
+
+function readOpts() {
+  const clamp = (v, lo, hi, d) => { v = parseInt(v, 10); return isNaN(v) ? d : Math.min(hi, Math.max(lo, v)); };
+  return {
+    customer: $('customer').value, subtitle: $('subtitle').value,
+    perGroup: clamp($('perGroup').value, 5, 40, 20), groups: clamp($('groups').value, 1, 6, 5), pages: clamp($('pages').value, 1, 6, 3),
+    accent: $('accent').value, art: selectedArt,
+  };
+}
+
+function renderThumbs() {
+  const o = readOpts(), grid = $('artGrid');
+  grid.innerHTML = '';
+  for (const art of ARTS) {
+    const card = document.createElement('div');
+    card.className = 'art' + (art.id === selectedArt ? ' selected' : '');
+    const cv = document.createElement('canvas');
+    const scale = 0.62 * (window.devicePixelRatio || 1);
+    cv.width = Math.round(W * scale); cv.height = Math.round(H * scale);
+    const ctx = cv.getContext('2d'); ctx.scale(scale, scale);
+    drawCover(canvasAdapter(ctx), art.id, o);
+    card.append(cv);
+    const lbl = document.createElement('span'); lbl.textContent = art.name; card.append(lbl);
+    card.onclick = () => { selectedArt = art.id; try { localStorage.setItem('mg.art', art.id); } catch (e) {} renderThumbs(); };
+    grid.append(card);
+  }
+  const t = o.perGroup * o.groups;
+  $('summary').textContent = `${t} meetings in ${o.groups} groups · ${1 + o.groups + t * o.pages} pages`;
+}
+
+function run(action) {
+  const o = readOpts();
+  const btns = [$('download'), $('preview')];
+  btns.forEach(b => b.disabled = true);
+  $('status').textContent = 'Building PDF…';
+  setTimeout(() => {
+    try {
+      const doc = buildPdf(o);
+      const name = `${(o.customer.trim() || 'Customer').replace(/[\\/:*?"<>|]+/g, '')} ${o.subtitle.trim() || 'Meetings'}.pdf`;
+      if (action === 'download') { doc.save(name); $('status').textContent = `Saved “${name}”.`; }
+      else { const f = $('pdfFrame'); f.src = doc.output('bloburl'); f.style.display = 'block'; $('status').textContent = 'Preview below. Links work in the preview too.'; }
+    } catch (e) { $('status').textContent = 'Error: ' + e.message; console.error(e); }
+    btns.forEach(b => b.disabled = false);
+  }, 30);
+}
+
+['customer', 'subtitle', 'perGroup', 'groups', 'pages', 'accent'].forEach(id => $(id).addEventListener('input', renderThumbs));
+$('download').onclick = () => run('download');
+$('preview').onclick = () => run('preview');
+window.buildPdf = buildPdf; window.readOpts = readOpts;
+renderThumbs();
+</script>
+</body>
+</html>
