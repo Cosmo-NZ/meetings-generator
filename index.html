@@ -355,7 +355,13 @@ function buildPdf(o) {
       if (p === 0) {
         const lab = (s, x, y) => spaced(s, x, y, 7, false, C.label, 1.7);
         lab('CUSTOMER:', L, 81); rule(87.6);
-        if (customer) spaced(customer, L + g.measure('CUSTOMER:', 7, false, 1.7) + 10, 81.3, 9.5, true, C.ink, 0.3);
+        if (customer) {
+          // 16 pt, shrinking (down to 8 pt) so long names stay on the line
+          const cx = L + g.measure('CUSTOMER:', 7, false, 1.7) + 10, room = R - cx;
+          let cs = o.custSize || 16;
+          while (cs > 8 && g.measure(customer, cs, true, 0.3) > room) cs -= 0.5;
+          spaced(customer, cx, 81.3, cs, true, C.ink, 0.3);
+        }
         lab('DATE:', L, 106.6); lab('TIME:', 158, 106.6); rule(113.1);
         lab('SUBJECT:', L, 132); rule(138.6);
         lab('ATTENDEES:', L, 157.6); rule(164.1); rule(181.1); rule(198.1);
