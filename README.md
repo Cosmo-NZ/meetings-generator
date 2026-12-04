@@ -2,6 +2,8 @@
 
 A single-page tool that builds a hyperlinked meetings notebook PDF for e-ink tablets, one per customer.
 
+**Live page: https://cosmo-nz.github.io/meetings-generator/**
+
 - Customer name on the cover, and pre-filled in every meeting's Customer field
 - Six cover designs (Halftone, Stripes, Ripples, Mosaic, Peaks, Waves)
 - Index pages with linked meeting numbers, 20 meetings per group by default
